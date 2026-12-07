@@ -36,17 +36,11 @@ except ImportError:
 
 try:
     from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated
-    from mamba_ssm.ops.triton.ssd_combined import (
-        mamba_chunk_scan_combined,
-        mamba_split_conv1d_scan_combined,
-    )
-
-    HAVE_MAMBA_SSM = True
 except ImportError:
-    from unittest.mock import MagicMock
-
-    RMSNormGated = MagicMock()
-    HAVE_MAMBA_SSM = False
+    try:
+        from fla.modules.layernorm_gated import RMSNormGated
+    except ImportError:
+        RMSNormGated = None
 
 try:
     from einops import rearrange, repeat
@@ -125,9 +119,9 @@ class GatedDeltaNetMixer(MambaMixer):
         ngroups=None,
         pg_collection: ProcessGroupCollection = None,
     ):
-        if not HAVE_MAMBA_SSM:
+        if RMSNormGated is None:
             raise ImportError(
-                "MambaSSM is not installed. Please install it with `pip install mamba-ssm`."
+                "Install mamba-ssm or a version of fla-core that provides RMSNormGated."
             )
 
         if not HAVE_FLA:
@@ -299,12 +293,15 @@ class GatedDeltaNetMixer(MambaMixer):
 
         VQK = rearrange(VQK, "b l d -> b d l").contiguous()
 
-        VQK = causal_conv1d_fn(
-            x=VQK,
-            weight=rearrange(self.cp.get_conv1d_weight(), "d 1 w -> d w"),
-            bias=self.cp.get_conv1d_bias(),
-            activation=self.activation,
-        )
+        if causal_conv1d_fn is None:
+            VQK = F.silu(self.conv1d(VQK)[..., :VQK.size(-1)])
+        else:
+            VQK = causal_conv1d_fn(
+                x=VQK,
+                weight=rearrange(self.cp.get_conv1d_weight(), "d 1 w -> d w"),
+                bias=self.cp.get_conv1d_bias(),
+                activation=self.activation,
+            )
         
 
         VQK= rearrange(VQK, "b d l ->  b l d").contiguous()
@@ -329,7 +326,7 @@ class GatedDeltaNetMixer(MambaMixer):
                 dim=-1,
         )
 
-        z = z.reshape(z.shape[0], z.shape[1], -1, self.head_k_dim)
+        z = z.reshape(z.shape[0], z.shape[1], -1, self.head_v_dim)
         query = query.reshape(query.shape[0], query.shape[1], -1, self.head_k_dim)
         key = key.reshape(key.shape[0], key.shape[1], -1, self.head_k_dim)
         value = value.reshape(value.shape[0], value.shape[1], -1, self.head_v_dim)

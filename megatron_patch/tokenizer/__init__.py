@@ -250,7 +250,7 @@ def build_tokenizer(args):
         if args.padded_vocab_size == 0:
             args.padded_vocab_size = tokenizer.vocab_size
 
-    elif args.patch_tokenizer_type == 'Qwen3Tokenizer':
+    elif args.patch_tokenizer_type in ('Qwen3Tokenizer', 'Qwen3_5Tokenizer'):
         try:
             from megatron.core.datasets.megatron_tokenizer import MegatronTokenizer
         except ImportError:
@@ -261,13 +261,19 @@ def build_tokenizer(args):
                 self.tokenizer = AutoTokenizer.from_pretrained(
                     tokenizer_path,
                     padding_side="right",
-                    use_fast=False,
+                    use_fast=args.patch_tokenizer_type == "Qwen3_5Tokenizer",
                     trust_remote_code=True
                 )
+                if self.tokenizer.is_fast:
+                    self._vocab = self.tokenizer.get_vocab()
+                    self._inv_vocab = {v: k for k, v in self._vocab.items()}
+                else:
+                    self._vocab = self.tokenizer.encoder
+                    self._inv_vocab = self.tokenizer.decoder
                 if padded_vocab_size == 0:
                     self.extra_vocab_size = extra_vocab_size
                 else:
-                    self.extra_vocab_size = padded_vocab_size - len(self.tokenizer.encoder)
+                    self.extra_vocab_size = padded_vocab_size - len(self._vocab)
 
             def __call__(self, text, return_tensors=None,
                          padding=None, max_length=None, truncation=None, add_special_tokens=None):
@@ -280,15 +286,15 @@ def build_tokenizer(args):
 
             @property
             def vocab_size(self):
-                return len(self.tokenizer.encoder) + self.extra_vocab_size
+                return len(self._vocab) + self.extra_vocab_size
 
             @property
             def vocab(self):
-                return self.tokenizer.encoder
+                return self._vocab
 
             @property
             def inv_vocab(self):
-                return self.tokenizer.decoder
+                return self._inv_vocab
 
             def tokenize(self, text):
                 return self.tokenizer.encode(text)
@@ -312,7 +318,8 @@ def build_tokenizer(args):
             def eos_token_id(self):
                 return self.tokenizer.eos_token_id
 
-        tokenizer = _Qwen3Tokenizer(args.load, args.extra_vocab_size, args.padded_vocab_size)
+        path = args.tokenizer_model if args.patch_tokenizer_type == "Qwen3_5Tokenizer" else args.load
+        tokenizer = _Qwen3Tokenizer(path, args.extra_vocab_size, args.padded_vocab_size)
         if args.padded_vocab_size == 0:
             args.padded_vocab_size = tokenizer.vocab_size
 

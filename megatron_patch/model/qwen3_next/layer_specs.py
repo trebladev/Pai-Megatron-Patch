@@ -90,6 +90,18 @@ def get_moe_module_spec_for_backend(
 
 
 def get_qwen3_next_layer_spec(args):
+    if args.num_experts is None:
+        # pre_mlp_layernorm below already normalizes the input.
+        from megatron.core.transformer.mlp import MLP
+        backend = TESpecProvider()
+        mlp_spec = ModuleSpec(module=MLP, submodules=MLPSubmodules(
+            linear_fc1=backend.column_parallel_linear(),
+            linear_fc2=backend.row_parallel_linear(),
+        ))
+    else:
+        mlp_spec = get_moe_module_spec(
+            num_experts=args.num_experts, moe_grouped_gemm=args.moe_grouped_gemm
+        )
     return ModuleSpec(
         module=MambaStack,
         submodules=MambaStackSubmodules(
@@ -132,10 +144,7 @@ def get_qwen3_next_layer_spec(args):
                 module=TransformerLayer,
                 submodules=TransformerLayerSubmodules(
                     pre_mlp_layernorm=TENorm,
-                    mlp=get_moe_module_spec(
-                        num_experts=args.num_experts,
-                        moe_grouped_gemm=args.moe_grouped_gemm,
-                    ),
+                    mlp=mlp_spec,
                     mlp_bda=get_bias_dropout_add
                 ),
             ),
